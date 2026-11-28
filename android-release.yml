@@ -1,0 +1,69 @@
+name: Build signed Cloud Mail release APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["android-v*", "v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || (echo "Missing ANDROID_KEYSTORE_BASE64 secret" && exit 1)
+          test -n "$ANDROID_KEY_ALIAS" || (echo "Missing ANDROID_KEY_ALIAS secret" && exit 1)
+          test -n "$ANDROID_KEY_PASSWORD" || (echo "Missing ANDROID_KEY_PASSWORD secret" && exit 1)
+          test -n "$ANDROID_STORE_PASSWORD" || (echo "Missing ANDROID_STORE_PASSWORD secret" && exit 1)
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/cloudmail-release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/cloudmail-release.jks"
+            echo "storePassword=$ANDROID_STORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > "$RUNNER_TEMP/keystore.properties"
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          KEYSTORE_PROPERTIES: ${{ runner.temp }}/keystore.properties
+        run: |
+          gradle --no-daemon --stacktrace clean assembleRelease \
+            -Pandroid.injected.signing.store.file="$(sed -n 's/^storeFile=//p' "$KEYSTORE_PROPERTIES")" \
+            -Pandroid.injected.signing.store.password="$(sed -n 's/^storePassword=//p' "$KEYSTORE_PROPERTIES")" \
+            -Pandroid.injected.signing.key.alias="$(sed -n 's/^keyAlias=//p' "$KEYSTORE_PROPERTIES")" \
+            -Pandroid.injected.signing.key.password="$(sed -n 's/^keyPassword=//p' "$KEYSTORE_PROPERTIES")"
+      - name: Verify and package
+        run: |
+          test -s android/app/build/outputs/apk/release/app-release.apk
+          mkdir -p release-artifacts
+          cp android/app/build/outputs/apk/release/app-release.apk release-artifacts/CloudMail-release.apk
+          sha256sum release-artifacts/CloudMail-release.apk > release-artifacts/SHA256SUMS.txt
+          echo "Version 1.4.0 (9)" > release-artifacts/BUILD-INFO.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-mail-android-release
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 90
