@@ -67,7 +67,6 @@ import org.jsoup.safety.Safelist
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 data class Identity(val server: String, val email: String, val token: String) {
     val key: String get() = "$server|$email"
